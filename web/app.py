@@ -1,0 +1,208 @@
+"""CanteenCard - the campus canteen card.
+
+Practice app for the EPITA Computer Security course.
+Do not deploy this anywhere real.
+"""
+import os
+import json
+import hmac
+import time
+import base64
+import hashlib
+import subprocess
+from decimal import Decimal, InvalidOperation
+
+import psycopg2
+import psycopg2.extras
+from flask import (
+    Flask, request, session, redirect, url_for,
+    render_template, jsonify, flash,
+)
+
+# --- Configuration ------------------------------------------------------------
+DB_HOST = os.environ.get("DB_HOST", "db")
+DB_NAME = os.environ.get("DB_NAME", "canteencard")
+DB_USER = os.environ.get("DB_USER", "canteencard")
+DB_PASSWORD = os.environ.get("POSTGRES_PASSWORD", "")
+JWT_SECRET = os.environ.get("JWT_SECRET", "supersecret")
+SECRET_KEY = os.environ.get("SECRET_KEY", "dev-session-key")
+
+LOG_FILE = os.environ.get("CANTEENCARD_LOG", "/var/log/canteencard/app.log")
+EXPORT_DIR = "/app/exports/"
+
+app = Flask(__name__)
+app.secret_key = SECRET_KEY
+
+
+def log(msg):
+    try:
+        with open(LOG_FILE, "a") as fh:
+            fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
+    except OSError:
+        pass
+
+
+# --- Database -----------------------------------------------------------------
+def get_db():
+    conn = psycopg2.connect(
+        host=DB_HOST, dbname=DB_NAME, user=DB_USER, password=DB_PASSWORD,
+        cursor_factory=psycopg2.extras.RealDictCursor,
+    )
+    conn.autocommit = True
+    return conn
+
+
+def query(sql, params=None):
+    """Run one statement and return all rows (an empty list for writes)."""
+    conn = get_db()
+    try:
+        cur = conn.cursor()
+        cur.execute(sql, params)
+        return cur.fetchall() if cur.description else []
+    finally:
+        conn.close()
+
+
+# --- Passwords ----------------------------------------------------------------
+def hash_password(password):
+    return hashlib.md5(password.encode()).hexdigest()
+
+
+# --- API tokens (JWT, HS256) --------------------------------------------------
+def _b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def _b64url_decode(s: str) -> bytes:
+    s += "=" * (-len(s) % 4)
+    return base64.urlsafe_b64decode(s)
+
+
+def _sign(signing_input: str) -> str:
+    digest = hmac.new(JWT_SECRET.encode(), signing_input.encode(), hashlib.sha256).digest()
+    return _b64url(digest)
+
+
+def make_jwt(payload: dict) -> str:
+    header = _b64url(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
+    body = _b64url(json.dumps(payload).encode())
+    return f"{header}.{body}.{_sign(header + '.' + body)}"
+
+
+def verify_jwt(token: str):
+    """Return the payload of a valid token, or None."""
+    try:
+        header_b64, body_b64, signature = token.split(".")
+        header = json.loads(_b64url_decode(header_b64))
+        payload = json.loads(_b64url_decode(body_b64))
+    except Exception:
+        return None
+    if header.get("alg") != "HS256":
+        return None
+    if not hmac.compare_digest(_sign(header_b64 + "." + body_b64), signature):
+        return None
+    return payload
+
+
+def current_identity():
+    """The caller: from a Bearer token if there is one, else from the session."""
+    auth = request.headers.get("Authorization", "")
+    if auth.startswith("Bearer "):
+        return verify_jwt(auth[7:].strip())
+    if "user_id" in session:
+        return {"user_id": session["user_id"], "username": session.get("username"),
+                "role": session.get("role")}
+    return None
+
+
+def login_required(role=None):
+    if "user_id" not in session:
+        return False
+    if role and session.get("role") != role:
+        return False
+    return True
+
+
+def parse_amount(text):
+    """Read a money amount typed by the user. Returns None if it is not a number."""
+    try:
+        return Decimal(text).quantize(Decimal("0.01"))
+    except (InvalidOperation, TypeError):
+        return None
+
+
+# --- Login --------------------------------------------------------------------
+@app.route("/")
+def index():
+    role = session.get("role")
+    if role == "student":
+        return redirect(url_for("wallet"))
+    if role == "cashier":
+        return redirect(url_for("cashier"))
+    if role == "admin":
+        return redirect(url_for("admin"))
+    return redirect(url_for("login"))
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    error = None
+    if request.method == "POST":
+        username = request.form.get("username", "")
+        password = request.form.get("password", "")
+        rows = query(
+            "SELECT id, username, role FROM users "
+            "WHERE username = %s AND password = %s",
+            (username, hash_password(password)),
+        )
+        if rows:
+            user = rows[0]
+            session["user_id"] = user["id"]
+            session["username"] = user["username"]
+            session["role"] = user["role"]
+            session["token"] = make_jwt({
+                "user_id": user["id"], "username": user["username"], "role": user["role"],
+            })
+            log(f"login success user={user['username']} role={user['role']}")
+            return redirect(url_for("index"))
+        error = "Wrong username or password."
+        log(f"login failure username={username!r}")
+    return render_template("login.html", error=error)
+
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
+
+# --- Student: wallet, transfers, search ---------------------------------------
+@app.route("/wallet")
+def wallet():
+    if not login_required("student"):
+        return redirect(url_for("login"))
+    me = session["user_id"]
+    balance = query("SELECT balance FROM users WHERE id = %s", (me,))[0]["balance"]
+    history = query(
+        "SELECT t.id, t.kind, t.amount, t.message, t.created_at, "
+        "f.username AS sender, d.username AS receiver "
+        "FROM transactions t JOIN users f ON f.id = t.from_id "
+        "JOIN users d ON d.id = t.to_id "
+        "WHERE t.from_id = %s OR t.to_id = %s ORDER BY t.id DESC",
+        (me, me),
+    )
+    return render_template("wallet.html", balance=balance, history=history,
+                           token=session.get("token"))
+
+
+@app.route("/healthz")
+def healthz():
+    try:
+        get_db().close()
+        return "ok", 200
+    except Exception as e:
+        return f"db error: {e}", 500
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=5000, debug=True)

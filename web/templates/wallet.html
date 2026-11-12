@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <h1>My card</h1>
+  <p class="balance">Balance: <span id="balance">{{ balance }}</span> €</p>
+</div>
+
+<div class="card">
+  <h2>Send money to a friend</h2>
+  <form method="post" action="{{ url_for('transfer') }}" class="inline">
+    <label>To <input name="to" placeholder="username"></label>
+    <label>Amount <input name="amount" placeholder="2.50"></label>
+    <label>Message <input name="message" placeholder="Thanks!"></label>
+    <button type="submit">Send</button>
+  </form>
+  <p class="hint">Not sure of the name? <a href="{{ url_for('search') }}">Find a student</a>.</p>
+</div>
+
+<div class="card">
+  <h2>History</h2>
+  {% if history %}
+  <table>
+    <thead><tr><th>Receipt</th><th>From</th><th>To</th><th>Amount</th><th>Message</th></tr></thead>
+    <tbody>
+      {% for t in history %}
+      <tr>
+        <td><a href="{{ url_for('api_receipt', receipt_id=t.id) }}">#{{ t.id }}</a></td>
+        <td>{{ t.sender }}</td>
+        <td>{{ t.receiver }}</td>
+        <td>{{ t.amount }}</td>
+        <td>{{ t.message|safe }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>Nothing yet.</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Your API token</h2>
+  <p class="hint">Send it as <code>Authorization: Bearer …</code> to read a receipt from a script.</p>
+  <pre class="token">{{ token }}</pre>
+</div>
+{% endblock %}
