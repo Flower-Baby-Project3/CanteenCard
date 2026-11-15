@@ -195,6 +195,71 @@ def wallet():
                            token=session.get("token"))
 
 
+@app.route("/transfer", methods=["POST"])
+def transfer():
+    if not login_required("student"):
+        return redirect(url_for("login"))
+    me = session["user_id"]
+    amount = parse_amount(request.form.get("amount"))
+    message = request.form.get("message", "")
+    friend = query(
+        "SELECT id FROM users WHERE username = %s AND role = 'student'",
+        (request.form.get("to", "").strip(),),
+    )
+    if amount is None or not friend or friend[0]["id"] == me:
+        flash("Transfer refused: check the name and the amount.")
+        return redirect(url_for("wallet"))
+    query("UPDATE users SET balance = balance - %s WHERE id = %s", (amount, me))
+    query("UPDATE users SET balance = balance + %s WHERE id = %s", (amount, friend[0]["id"]))
+    query(
+        "INSERT INTO transactions (kind, from_id, to_id, amount, message) "
+        "VALUES ('transfer', %s, %s, %s, %s)",
+        (me, friend[0]["id"], amount, message),
+    )
+    log(f"transfer from={session['username']} to_id={friend[0]['id']} amount={amount}")
+    flash("Money sent.")
+    return redirect(url_for("wallet"))
+
+
+@app.route("/search")
+def search():
+    if not login_required():
+        return redirect(url_for("login"))
+    q = request.args.get("q", "")
+    results, error = [], None
+    if q:
+        sql = (
+            "SELECT id, username FROM users "
+            "WHERE role = 'student' AND username ILIKE '%" + q + "%' "
+            "ORDER BY username"
+        )
+        try:
+            results = query(sql)
+        except Exception as e:
+            error = f"Search error: {e}"
+    return render_template("search.html", q=q, results=results, error=error)
+
+
+@app.route("/api/receipt/<int:receipt_id>")
+def api_receipt(receipt_id):
+    ident = current_identity()
+    if not ident:
+        return jsonify({"error": "unauthorized"}), 401
+    rows = query(
+        "SELECT t.id, t.kind, t.amount, t.message, t.created_at, "
+        "f.username AS sender, d.username AS receiver "
+        "FROM transactions t JOIN users f ON f.id = t.from_id "
+        "JOIN users d ON d.id = t.to_id WHERE t.id = %s",
+        (receipt_id,),
+    )
+    if not rows:
+        return jsonify({"error": "not found"}), 404
+    receipt = rows[0]
+    receipt["amount"] = str(receipt["amount"])
+    receipt["created_at"] = receipt["created_at"].isoformat(sep=" ", timespec="seconds")
+    return jsonify(receipt)
+
+
 @app.route("/healthz")
 def healthz():
     try:

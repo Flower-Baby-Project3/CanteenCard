@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <h1>Find a student</h1>
+  <form method="get" action="{{ url_for('search') }}" class="inline">
+    <label>Name <input name="q" value="{{ q }}" autofocus></label>
+    <button type="submit">Search</button>
+  </form>
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  {% if q and not error %}
+  <p>Results for "{{ q }}":</p>
+  <table>
+    <thead><tr><th>Card</th><th>Username</th></tr></thead>
+    <tbody>
+      {% for u in results %}
+      <tr><td>{{ u.id }}</td><td>{{ u.username }}</td></tr>
+      {% else %}
+      <tr><td colspan="2">Nobody found.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  <p class="hint"><a href="{{ url_for('index') }}">Back</a></p>
+</div>
+{% endblock %}
