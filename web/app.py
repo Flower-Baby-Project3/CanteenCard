@@ -260,6 +260,121 @@ def api_receipt(receipt_id):
     return jsonify(receipt)
 
 
+# --- Cashier: top-ups ---------------------------------------------------------
+def credit_card(cashier_id, username, amount):
+    """Add money to a student card. Returns False if the card does not exist."""
+    card = query(
+        "SELECT id FROM users WHERE username = %s AND role = 'student'", (username,),
+    )
+    if not card:
+        return False
+    query("UPDATE users SET balance = balance + %s WHERE id = %s", (amount, card[0]["id"]))
+    query(
+        "INSERT INTO transactions (kind, from_id, to_id, amount, message) "
+        "VALUES ('topup', %s, %s, %s, 'Top-up at the desk')",
+        (cashier_id, card[0]["id"], amount),
+    )
+    log(f"topup by_id={cashier_id} card={username} amount={amount}")
+    return True
+
+
+@app.route("/cashier")
+def cashier():
+    if not login_required("cashier"):
+        return redirect(url_for("login"))
+    topups = query(
+        "SELECT t.id, t.amount, t.created_at, f.username AS cashier, d.username AS card "
+        "FROM transactions t JOIN users f ON f.id = t.from_id "
+        "JOIN users d ON d.id = t.to_id WHERE t.kind = 'topup' "
+        "ORDER BY t.id DESC LIMIT 10"
+    )
+    return render_template("cashier.html", topups=topups)
+
+
+@app.route("/topup", methods=["POST"])
+def topup():
+    if not login_required():
+        return redirect(url_for("login"))
+    amount = parse_amount(request.form.get("amount"))
+    username = request.form.get("username", "").strip()
+    if amount is None or amount <= 0:
+        flash("Top-up refused: the amount must be more than zero.")
+    elif credit_card(session["user_id"], username, amount):
+        flash(f"Added {amount} to the card of {username}.")
+    else:
+        flash("Top-up refused: no card with this name.")
+    return redirect(url_for("index"))
+
+
+@app.route("/api/topup", methods=["POST"])
+def api_topup():
+    ident = current_identity()
+    if not ident or ident.get("role") != "cashier":
+        return jsonify({"error": "unauthorized"}), 401
+    data = request.get_json(silent=True) or {}
+    amount = parse_amount(str(data.get("amount")))
+    if amount is None or amount <= 0:
+        return jsonify({"error": "bad amount"}), 400
+    if not credit_card(ident.get("user_id"), str(data.get("username", "")), amount):
+        return jsonify({"error": "no such card"}), 404
+    return jsonify({"ok": True, "card": data.get("username"), "added": str(amount)})
+
+
+# --- Admin: users and server tools --------------------------------------------
+def render_admin(tool_output=None):
+    users = query("SELECT id, username, role, balance FROM users ORDER BY id")
+    return render_template("admin.html", users=users, tool_output=tool_output)
+
+
+@app.route("/admin")
+def admin():
+    if not login_required("admin"):
+        return redirect(url_for("login"))
+    return render_admin()
+
+
+@app.route("/admin/users", methods=["POST"])
+def admin_users():
+    if not login_required("admin"):
+        return redirect(url_for("login"))
+    if request.form.get("action") == "create":
+        query(
+            "INSERT INTO users (username, password, role) VALUES (%s, %s, %s)",
+            (request.form.get("username"), hash_password(request.form.get("password", "")),
+             request.form.get("role", "student")),
+        )
+    elif request.form.get("action") == "delete":
+        query("DELETE FROM users WHERE id = %s", (request.form.get("user_id"),))
+    return redirect(url_for("admin"))
+
+
+@app.route("/admin/export-info", methods=["POST"])
+def admin_export_info():
+    """Show the size and date of a monthly export file."""
+    if not login_required("admin"):
+        return redirect(url_for("login"))
+    name = request.form.get("name", "")
+    result = subprocess.run(
+        "ls -l " + EXPORT_DIR + name,
+        shell=True, capture_output=True, text=True, timeout=10,
+    )
+    log(f"admin export-info name={name!r}")
+    return render_admin(result.stdout + result.stderr)
+
+
+@app.route("/admin/log-count", methods=["POST"])
+def admin_log_count():
+    """Count the log lines that contain a word."""
+    if not login_required("admin"):
+        return redirect(url_for("login"))
+    word = request.form.get("word", "")
+    result = subprocess.run(
+        ["grep", "-c", "--", word, LOG_FILE],
+        capture_output=True, text=True, timeout=10,
+    )
+    return render_admin(f"{result.stdout.strip() or 0} line(s) contain {word!r}")
+
+
 @app.route("/healthz")
 def healthz():
     try:

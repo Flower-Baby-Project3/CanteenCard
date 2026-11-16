@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <h1>Top up a card</h1>
+  <form method="post" action="{{ url_for('topup') }}" class="inline">
+    <label>Student <input name="username" placeholder="username"></label>
+    <label>Amount <input name="amount" placeholder="10.00"></label>
+    <button type="submit">Add money</button>
+  </form>
+  <p class="hint">Not sure of the name? <a href="{{ url_for('search') }}">Find a student</a>.</p>
+</div>
+
+<div class="card">
+  <h2>Last top-ups</h2>
+  <table>
+    <thead><tr><th>Receipt</th><th>Cashier</th><th>Card</th><th>Amount</th></tr></thead>
+    <tbody>
+      {% for t in topups %}
+      <tr><td>#{{ t.id }}</td><td>{{ t.cashier }}</td><td>{{ t.card }}</td><td>{{ t.amount }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

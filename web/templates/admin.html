@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <h1>Users</h1>
+  <table>
+    <thead><tr><th>ID</th><th>Username</th><th>Role</th><th>Balance</th><th></th></tr></thead>
+    <tbody>
+      {% for u in users %}
+      <tr>
+        <td>{{ u.id }}</td><td>{{ u.username }}</td><td>{{ u.role }}</td><td>{{ u.balance }}</td>
+        <td>
+          <form method="post" action="{{ url_for('admin_users') }}">
+            <input type="hidden" name="action" value="delete">
+            <input type="hidden" name="user_id" value="{{ u.id }}">
+            <button type="submit" class="small">Delete</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <form method="post" action="{{ url_for('admin_users') }}" class="inline">
+    <input type="hidden" name="action" value="create">
+    <label>Username <input name="username"></label>
+    <label>Password <input name="password" type="password"></label>
+    <label>Role
+      <select name="role"><option>student</option><option>cashier</option><option>admin</option></select>
+    </label>
+    <button type="submit">Create user</button>
+  </form>
+</div>
+
+<div class="card">
+  <h2>Server tools</h2>
+  <form method="post" action="{{ url_for('admin_export_info') }}" class="inline">
+    <label>Export file <input name="name" placeholder="transactions-2026-11.csv"></label>
+    <button type="submit">Show file info</button>
+  </form>
+  <form method="post" action="{{ url_for('admin_log_count') }}" class="inline">
+    <label>Word in the log <input name="word" placeholder="failure"></label>
+    <button type="submit">Count lines</button>
+  </form>
+  {% if tool_output %}<pre class="tool">{{ tool_output }}</pre>{% endif %}
+</div>
+{% endblock %}
