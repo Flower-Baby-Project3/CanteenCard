@@ -1,0 +1,36 @@
+services:
+  db:
+    image: postgres:15
+    environment:
+      POSTGRES_DB: canteencard
+      POSTGRES_USER: canteencard
+      POSTGRES_PASSWORD: canteen_pg_pw_2025
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U canteencard -d canteencard"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  web:
+    build: ./web
+    environment:
+      DB_HOST: db
+      DB_NAME: canteencard
+      DB_USER: canteencard
+      POSTGRES_PASSWORD: canteen_pg_pw_2025
+      SECRET_KEY: dev-session-key
+    ports:
+      - "8081:5000"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - .:/project
+
+volumes:
+  pgdata:
