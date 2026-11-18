@@ -3,3 +3,7 @@ __pycache__/
 *.pyc
 venv/
 .venv/
+
+# Local settings
+.env
+.env.local
