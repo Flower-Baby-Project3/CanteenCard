@@ -250,8 +250,9 @@ def api_receipt(receipt_id):
         "SELECT t.id, t.kind, t.amount, t.message, t.created_at, "
         "f.username AS sender, d.username AS receiver "
         "FROM transactions t JOIN users f ON f.id = t.from_id "
-        "JOIN users d ON d.id = t.to_id WHERE t.id = %s",
-        (receipt_id,),
+        "JOIN users d ON d.id = t.to_id "
+        "WHERE t.id = %s AND (t.from_id = %s OR t.to_id = %s)",
+        (receipt_id, ident["user_id"], ident["user_id"]),
     )
     if not rows:
         return jsonify({"error": "not found"}), 404
@@ -259,6 +260,8 @@ def api_receipt(receipt_id):
     receipt["amount"] = str(receipt["amount"])
     receipt["created_at"] = receipt["created_at"].isoformat(sep=" ", timespec="seconds")
     return jsonify(receipt)
+
+
 
 
 # --- Cashier: top-ups ---------------------------------------------------------
