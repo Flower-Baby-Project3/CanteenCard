@@ -207,16 +207,48 @@ def transfer():
         "SELECT id FROM users WHERE username = %s AND role = 'student'",
         (request.form.get("to", "").strip(),),
     )
-    if amount is None or not friend or friend[0]["id"] == me:
+    if amount is None or amount <= 0 or not friend or friend[0]["id"] == me:
         flash("Transfer refused: check the name and the amount.")
         return redirect(url_for("wallet"))
-    query("UPDATE users SET balance = balance - %s WHERE id = %s", (amount, me))
-    query("UPDATE users SET balance = balance + %s WHERE id = %s", (amount, friend[0]["id"]))
-    query(
-        "INSERT INTO transactions (kind, from_id, to_id, amount, message) "
-        "VALUES ('transfer', %s, %s, %s, %s)",
-        (me, friend[0]["id"], amount, message),
-    )
+    conn = get_db()
+    try:
+        conn.autocommit = False
+        cur = conn.cursor()
+
+        cur.execute(
+            "SELECT balance FROM users WHERE id = %s FOR UPDATE",
+            (me,),
+        )
+        sender = cur.fetchone()
+
+        if not sender or sender["balance"] < amount:
+            conn.rollback()
+            flash("Transfer refused: insufficient balance.")
+            return redirect(url_for("wallet"))
+
+        cur.execute(
+            "UPDATE users SET balance = balance - %s WHERE id = %s",
+            (amount, me),
+        )
+        cur.execute(
+            "UPDATE users SET balance = balance + %s WHERE id = %s",
+            (amount, friend[0]["id"]),
+        )
+        cur.execute(
+            "INSERT INTO transactions (kind, from_id, to_id, amount, message) "
+            "VALUES ('transfer', %s, %s, %s, %s)",
+            (me, friend[0]["id"], amount, message),
+        )
+
+        conn.commit()
+
+    except Exception:
+        conn.rollback()
+        raise
+
+    finally:
+        conn.close()
+
     log(f"transfer from={session['username']} to_id={friend[0]['id']} amount={amount}")
     flash("Money sent.")
     return redirect(url_for("wallet"))
