@@ -11,13 +11,15 @@ import time
 import base64
 import hashlib
 import subprocess
+import secrets
 from decimal import Decimal, InvalidOperation
 
 import psycopg2
 import psycopg2.extras
+from werkzeug.security import generate_password_hash, check_password_hash
 from flask import (
     Flask, request, session, redirect, url_for,
-    render_template, jsonify, flash,
+    render_template, jsonify, flash, abort,
 )
 
 # --- Configuration ------------------------------------------------------------
@@ -25,8 +27,8 @@ DB_HOST = os.environ.get("DB_HOST", "db")
 DB_NAME = os.environ.get("DB_NAME", "canteencard")
 DB_USER = os.environ.get("DB_USER", "canteencard")
 DB_PASSWORD = os.environ.get("POSTGRES_PASSWORD", "")
-JWT_SECRET = os.environ.get("JWT_SECRET", "supersecret")
-SECRET_KEY = os.environ.get("SECRET_KEY", "dev-session-key")
+JWT_SECRET = os.environ["JWT_SECRET"]
+SECRET_KEY = os.environ["SECRET_KEY"]
 JWT_TTL_SECONDS = 1800
 
 LOG_FILE = os.environ.get("CANTEENCARD_LOG", "/var/log/canteencard/app.log")
@@ -42,6 +44,36 @@ def log(msg):
             fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
     except OSError:
         pass
+
+
+# --- CSRF protection for browser forms ----------------------------------------
+def csrf_token():
+    """A cryptographically random token bound to the current signed session."""
+    token = session.get("_csrf_token")
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session["_csrf_token"] = token
+    return token
+
+
+app.jinja_env.globals["csrf_token"] = csrf_token
+
+
+@app.before_request
+def reject_missing_csrf_token():
+    if request.method != "POST":
+        return
+
+    # The JSON API uses explicit Bearer authentication, not browser cookies.
+    if request.endpoint == "api_topup":
+        if not request.headers.get("Authorization", "").startswith("Bearer "):
+            return jsonify({"error": "Bearer token required"}), 401
+        return
+
+    submitted = request.form.get("_csrf_token", "")
+    expected = session.get("_csrf_token", "")
+    if not expected or not hmac.compare_digest(expected.encode("utf-8"), submitted.encode("utf-8")):
+        abort(400, description="Missing or invalid CSRF token")
 
 
 # --- Database -----------------------------------------------------------------
@@ -67,7 +99,16 @@ def query(sql, params=None):
 
 # --- Passwords ----------------------------------------------------------------
 def hash_password(password):
-    return hashlib.md5(password.encode()).hexdigest()
+    """Hash new passwords with a salted, deliberately slow algorithm."""
+    return generate_password_hash(password, method="scrypt")
+
+
+def verify_password_and_upgrade(user, password):
+    """Verify passwords using the secure stored hash."""
+    try:
+        return check_password_hash(user["password"], password)
+    except (ValueError, TypeError):
+        return False
 
 
 # --- API tokens (JWT, HS256) --------------------------------------------------
@@ -164,11 +205,10 @@ def login():
         username = request.form.get("username", "")
         password = request.form.get("password", "")
         rows = query(
-            "SELECT id, username, role FROM users "
-            "WHERE username = %s AND password = %s",
-            (username, hash_password(password)),
+            "SELECT id, username, role, password FROM users WHERE username = %s",
+            (username,),
         )
-        if rows:
+        if rows and verify_password_and_upgrade(rows[0], password):
             user = rows[0]
             session["user_id"] = user["id"]
             session["username"] = user["username"]
@@ -183,7 +223,7 @@ def login():
     return render_template("login.html", error=error)
 
 
-@app.route("/logout")
+@app.route("/logout", methods=["POST"])
 def logout():
     session.clear()
     return redirect(url_for("login"))
@@ -386,9 +426,13 @@ def admin_users():
     if not login_required("admin"):
         return redirect(url_for("login"))
     if request.form.get("action") == "create":
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+        if not username or not password.strip():
+            return render_admin("Username and password cannot be empty.")
         query(
             "INSERT INTO users (username, password, role) VALUES (%s, %s, %s)",
-            (request.form.get("username"), hash_password(request.form.get("password", "")),
+            (username, hash_password(password),
              request.form.get("role", "student")),
         )
     elif request.form.get("action") == "delete":

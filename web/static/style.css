@@ -4,6 +4,8 @@ body { margin: 0; font-family: system-ui, sans-serif; background: #f3f6f2; color
 .brand { color: #fff; font-weight: 700; text-decoration: none; font-size: 1.1rem; }
 .who { margin-left: auto; }
 .logout { color: #d9f2e4; }
+.logout-form { margin: 0; }
+.logout-form .logout { border: 0; background: none; padding: 0; font: inherit; text-decoration: underline; cursor: pointer; }
 .badge { padding: .1rem .5rem; border-radius: 1rem; font-size: .75rem; background: #fff; color: #1f6f4a; }
 .content { max-width: 860px; margin: 1.5rem auto; padding: 0 1rem; }
 .card { background: #fff; border: 1px solid #dbe5dc; border-radius: 8px; padding: 1rem 1.2rem; margin-bottom: 1rem; }
