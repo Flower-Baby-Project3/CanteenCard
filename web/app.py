@@ -11,6 +11,7 @@ import time
 import base64
 import hashlib
 import subprocess
+import secrets
 from decimal import Decimal, InvalidOperation
 
 import psycopg2
@@ -18,7 +19,7 @@ import psycopg2.extras
 from werkzeug.security import generate_password_hash, check_password_hash
 from flask import (
     Flask, request, session, redirect, url_for,
-    render_template, jsonify, flash,
+    render_template, jsonify, flash, abort,
 )
 
 # --- Configuration ------------------------------------------------------------
@@ -42,6 +43,36 @@ def log(msg):
             fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
     except OSError:
         pass
+
+
+# --- CSRF protection for browser forms ----------------------------------------
+def csrf_token():
+    """A cryptographically random token bound to the current signed session."""
+    token = session.get("_csrf_token")
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session["_csrf_token"] = token
+    return token
+
+
+app.jinja_env.globals["csrf_token"] = csrf_token
+
+
+@app.before_request
+def reject_missing_csrf_token():
+    if request.method != "POST":
+        return
+
+    # The JSON API uses explicit Bearer authentication, not browser cookies.
+    if request.endpoint == "api_topup":
+        if not request.headers.get("Authorization", "").startswith("Bearer "):
+            return jsonify({"error": "Bearer token required"}), 401
+        return
+
+    submitted = request.form.get("_csrf_token", "")
+    expected = session.get("_csrf_token", "")
+    if not expected or not hmac.compare_digest(expected.encode("utf-8"), submitted.encode("utf-8")):
+        abort(400, description="Missing or invalid CSRF token")
 
 
 # --- Database -----------------------------------------------------------------
@@ -180,7 +211,7 @@ def login():
     return render_template("login.html", error=error)
 
 
-@app.route("/logout")
+@app.route("/logout", methods=["POST"])
 def logout():
     session.clear()
     return redirect(url_for("login"))
