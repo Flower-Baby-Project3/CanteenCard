@@ -27,6 +27,7 @@ DB_USER = os.environ.get("DB_USER", "canteencard")
 DB_PASSWORD = os.environ.get("POSTGRES_PASSWORD", "")
 JWT_SECRET = os.environ.get("JWT_SECRET", "supersecret")
 SECRET_KEY = os.environ.get("SECRET_KEY", "dev-session-key")
+JWT_TTL_SECONDS = 1800
 
 LOG_FILE = os.environ.get("CANTEENCARD_LOG", "/var/log/canteencard/app.log")
 EXPORT_DIR = "/app/exports/"
@@ -85,6 +86,10 @@ def _sign(signing_input: str) -> str:
 
 
 def make_jwt(payload: dict) -> str:
+    now = int(time.time())
+    payload = dict(payload)
+    payload["iat"] = now
+    payload["exp"] = now + JWT_TTL_SECONDS
     header = _b64url(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
     body = _b64url(json.dumps(payload).encode())
     return f"{header}.{body}.{_sign(header + '.' + body)}"
@@ -101,6 +106,13 @@ def verify_jwt(token: str):
     if header.get("alg") != "HS256":
         return None
     if not hmac.compare_digest(_sign(header_b64 + "." + body_b64), signature):
+        return None
+    try:
+        exp = int(payload["exp"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+    if exp <= int(time.time()):
         return None
     return payload
 
