@@ -15,6 +15,7 @@ from decimal import Decimal, InvalidOperation
 
 import psycopg2
 import psycopg2.extras
+from werkzeug.security import generate_password_hash, check_password_hash
 from flask import (
     Flask, request, session, redirect, url_for,
     render_template, jsonify, flash,
@@ -66,7 +67,16 @@ def query(sql, params=None):
 
 # --- Passwords ----------------------------------------------------------------
 def hash_password(password):
-    return hashlib.md5(password.encode()).hexdigest()
+    """Hash new passwords with a salted, deliberately slow algorithm."""
+    return generate_password_hash(password, method="scrypt")
+
+
+def verify_password_and_upgrade(user, password):
+    """Verify passwords using the secure stored hash."""
+    try:
+        return check_password_hash(user["password"], password)
+    except (ValueError, TypeError):
+        return False
 
 
 # --- API tokens (JWT, HS256) --------------------------------------------------
@@ -152,11 +162,10 @@ def login():
         username = request.form.get("username", "")
         password = request.form.get("password", "")
         rows = query(
-            "SELECT id, username, role FROM users "
-            "WHERE username = %s AND password = %s",
-            (username, hash_password(password)),
+            "SELECT id, username, role, password FROM users WHERE username = %s",
+            (username,),
         )
-        if rows:
+        if rows and verify_password_and_upgrade(rows[0], password):
             user = rows[0]
             session["user_id"] = user["id"]
             session["username"] = user["username"]
@@ -342,9 +351,13 @@ def admin_users():
     if not login_required("admin"):
         return redirect(url_for("login"))
     if request.form.get("action") == "create":
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+        if not username or not password.strip():
+            return render_admin("Username and password cannot be empty.")
         query(
             "INSERT INTO users (username, password, role) VALUES (%s, %s, %s)",
-            (request.form.get("username"), hash_password(request.form.get("password", "")),
+            (username, hash_password(password),
              request.form.get("role", "student")),
         )
     elif request.form.get("action") == "delete":
