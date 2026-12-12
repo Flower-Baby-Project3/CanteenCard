@@ -4,7 +4,7 @@
 
 | Name | GitHub login |
 |---|---|
-|  |  |
+| Guo Kexin(Katie) | katiegup06-ai |
 |  |  |
 | Zhang Xinyue(Jacinda) | Jacinda-22 |
 
