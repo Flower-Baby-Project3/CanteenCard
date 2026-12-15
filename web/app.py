@@ -131,6 +131,7 @@ def make_jwt(payload: dict) -> str:
     payload = dict(payload)
     payload["iat"] = now
     payload["exp"] = now + JWT_TTL_SECONDS
+    payload["jti"] = secrets.token_urlsafe(16)
     header = _b64url(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
     body = _b64url(json.dumps(payload).encode())
     return f"{header}.{body}.{_sign(header + '.' + body)}"
@@ -153,7 +154,22 @@ def verify_jwt(token: str):
     except (KeyError, TypeError, ValueError):
         return None
 
-    if exp <= int(time.time()):
+    now = int(time.time())
+
+    if exp <= now:
+        return None
+    jti = payload.get("jti")
+    if not isinstance(jti, str) or not jti:
+        return None
+    query(
+        "DELETE FROM revoked_tokens WHERE expires_at <= %s",
+        (now,),
+    )
+    revoked = query(
+        "SELECT 1 FROM revoked_tokens WHERE jti = %s",
+        (jti,),
+    )
+    if revoked:
         return None
     return payload
 
@@ -225,6 +241,19 @@ def login():
 
 @app.route("/logout", methods=["POST"])
 def logout():
+    token = session.get("token")
+    if token:
+        payload = verify_jwt(token)
+
+        if payload:
+            query(
+                """
+                INSERT INTO revoked_tokens (jti, expires_at)
+                VALUES (%s, %s)
+                ON CONFLICT (jti) DO NOTHING
+                """,
+                (payload["jti"], int(payload["exp"])),
+            )
     session.clear()
     return redirect(url_for("login"))
 

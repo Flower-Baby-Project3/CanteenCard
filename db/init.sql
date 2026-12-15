@@ -21,6 +21,12 @@ CREATE TABLE transactions (
     created_at TIMESTAMP NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS revoked_tokens (
+    jti TEXT PRIMARY KEY,
+    revoked_at TIMESTAMP NOT NULL DEFAULT now(),
+    expires_at BIGINT NOT NULL
+);
+
 -- admin (id 1), cashiers (ids 2..3)
 -- Q6: salted scrypt hashes. Privileged demo passwords are rotated; see private local credential note (not committed).
 INSERT INTO users (username,password,role,balance) VALUES ('admin','scrypt:32768:8:1$nokxCVwzYyboJeEb$e946125e1ad2f2e42ea060fd95ffe75fcab5e102944c9fe5aabd029e8f9b841ce1aa9a9b664d63fe8efb826cd9b3e519f9d82ae9bbf841cf348dcb0ddf934370','admin',0);
