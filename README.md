@@ -19,7 +19,7 @@ This is a practice app for the Computer Security course. Do not deploy it anywhe
 You need Docker with the Compose plugin.
 
 ```
-git clone git@github.com:<your-group-fork>/CanteenCard.git canteencard
+git clone git@github.com:Flower-Baby-Project3/CanteenCard.git
 cd canteencard
 docker compose up
 ```
